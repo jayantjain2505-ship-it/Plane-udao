@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GLOBAL AERO-TAXI</title>
+<style>
+body{margin:0;background:#000;overflow:hidden;font-family:'Courier New',monospace}
+canvas{display:block}
+.ov{position:absolute;inset:0;z-index:5;pointer-events:none}
+.ov>*{pointer-events:auto}
+.panel{background:rgba(2,6,12,0.65);border:1px solid rgba(80,200,255,0.15);backdrop-filter:blur(6px)}
+.new-pass-btn{padding:6px 12px;background:#0af;color:#001;border:none;cursor:pointer;font-weight:bold}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui" class="ov"></div>
+<script>
+// GLOBAL AERO-TAXI — single-file complete implementation
+(() => {
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+// -------- MATH --------
+const {sin,cos,tan,asin,acos,atan2,sqrt,abs,pow,PI,random,floor,ceil,round,min,max} = Math;
+const rand=(a,b)=>a+random()*(b-a);
+const clamp=(v,a,b)=>max(a,min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+
+// -------- STATE --------
+const State={LOBBY:0,FLIGHT:1,LANDING:2,CRASH:3,ARRIVAL:4};
+let state = State.LOBBY;
+
+// -------- DESTINATIONS --------
+const DESTS = {
+  melbourne: {
+    name:"Melbourne, Australia", code:"MEL / YMML",
+    sky:[80,30,60], ground:[120,60,30], sun:[255,200,150],
+    genTerrain: function(zArr){
+      const pts = [];
+      for(let z=-5000;z<=7000;z+=25){
+        let h = sin(z*0.006)*30 + cos(z*0.013)*18 + sin(z*0.031)*9;
+        // Coastal spikes
+        if(z>-2800 && z<-1800) h += cos((z+2300)*0.05)*35;
+        // Harbor dip
+        if(z>-2400 && z<-2000) h -= 12;
+        pts.push({z, h});
+      }
+      return pts;
+    },
+    drawLandmarks: function(ctx,W,H,camX,camZ,focal){
+      const horizon = H/2;
+      // Harbor skyline
+      ctx.fillStyle = 'rgba(20,12,6,0.9)';
+      const skylineZ = -2200 - camZ;
+      const px = (skylineZ);
+      if(Math.abs(px) < 4000){
+        const sc = focal / max(1, px);
+        const bx = W/2;
+        const by = horizon;
+        for(let i=-6;i<=6;i++){
+          const bh = rand(40,180);
+          ctx.fillRect(bx + i*45*sc, by - bh*sc, 40*sc, bh*sc);
+        }
+        // Tower
+        ctx.fillRect(bx, by - 250*sc, 35*sc, 250*sc);
+      }
+    }
+  },
+  tokyo: {
+    name:"Tokyo, Japan", code:"HND / RJTT",
+    sky:[60,20,70], ground:[30,60,65], sun:[255,180,200],
+    genTerrain: function(zArr){
+      const pts = [];
+      for(let z=-5000;z<=7000;z+=25){
+        let h = sin(z*0.005)*22 + sin(z*0.009+1)*28 + cos(z*0.023)*14;
+        // Mountain valley
+        if(z>-1800 && z<-900) h -= cos((z+1350)*0.018)*55;
+        if(z>-1500 && z<-1100) h -= 35;
+        pts.push({z, h});
+      }
+      return pts;
+    },
+    drawLandmarks: function(ctx,W,H,camX,camZ,focal){
+      const horizon = H/2;
+      // Mount Fuji
+      const dz = -1600 - camZ;
+      const px2 = dz;
+      if(Math.abs(px2)<6000){
+        const sc = focal / max(1, px2);
+        const bx = W/2;
+        const by = horizon;
+        ctx.fillStyle = 'rgba(80,70,70,0.8)';
+        ctx.beginPath();
+        ctx.moveTo(bx - 350*sc, by);
+        ctx.lineTo(bx, by - 420*sc);
+        ctx.lineTo(bx + 350*sc, by);
+        ctx.fill();
+        // Snow cap
+        ctx.fillStyle = 'rgba(230,230,240,0.7)';
+        ctx.beginPath();
+        ctx.moveTo(bx - 90*sc, by - 320*sc);
+        ctx.lineTo(bx, by - 430*sc);
+        ctx.lineTo(bx + 90*sc, by - 320*sc);
+        ctx.fill();
+      }
+    }
+  },
+  paris: {
+    name:"Paris, France", code:"CDG / LFPG",
+    sky:[30,80,130], ground:[70,95,45], sun:[255,240,210],
+    genTerrain: function(zArr){
+      const pts = [];
+      for(let z=-5000;z<=7000;z+=25){
+        let h = cos(z*0.004)*16 + sin(z*0.011+2)*20 + cos(z*0.027)*10;
+        // River Seine valley
+        if(z>-2600 && z<-1500) h -= sin((z+2050)*0.008)*30 - 8;
+        pts.push({z, h});
+      }
+      return pts;
+    },
+    drawLandmarks: function(ctx,W,H,camX,camZ,focal){
+      const horizon = H/2;
+      // Rolling hills and Eiffel tower wireframe
+      const dz = -2400 - camZ;
+      const px2 = dz;
+      if(Math.abs(px2)<7000){
+        const sc = focal / max(1, px2);
+        const bx = W/2;
+        const by = horizon;
+        // Hills
+        ctx.fillStyle = 'rgba(60,90,40,0.6)';
+        ctx.beginPath();
+        ctx.moveTo(bx-600*sc, by);
+        ctx.bezierCurveTo(bx-300*sc, by-80*sc, bx+300*sc, by-80*sc, bx+600*sc, by);
+        ctx.fill();
+        // Tower wireframe
+        ctx.strokeStyle = 'rgba(90,90,90,0.7)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx, by-300*sc);
+        ctx.lineTo(bx-55*sc, by);
+        ctx.lineTo(bx+55*sc, by);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(bx, by-300*sc);
+        ctx.lineTo(bx-35*sc, by);
+        ctx.lineTo(bx+35*sc, by);
+        ctx.closePath();
+      }
+    }
+  }
+};
+
+// -------- GAME OBJECT --------
+const G = {
+  W:0, H:0, focal:0,
+  px:0, py:150, pz:0,
+  heading:0, pitch:0, roll:0,
+  speed:100, throttle:0.55,
+  keys:{},
+  state: State.LOBBY,
+  dest: null,
+  destKey: 'melbourne',
+  rings: [],
+  terrain: [],
+  clouds: [],
+  particles: [],
+  shake: 0,
+  comfort: 100,
+  ringsPassed: 0,
+  distance: 0,
+  landingMode: false,
+  time: 0,
+  lastT: 0
+};
+
+// -------- INIT / RESIZE --------
+function resize(){
+  G.W = window.innerWidth;
+  G.H = window.innerHeight;
+  G.focal = G.W * 0.85;
+  canvas.width = G.W;
+  canvas.height = G.H;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// -------- INPUT --------
+window.addEventListener('keydown', e => {
+  G.keys[e.key.toLowerCase()] = true;
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase())) e.preventDefault();
+});
+window.addEventListener('keyup', e => { G.keys[e.key.toLowerCase()] = false; });
+
+// -------- DESTINATION SETUP --------
+function setupDest(key){
+  G.destKey = key;
+  G.dest = DESTS[key];
+  G.px = 0; G.py = 150; G.pz = 0;
+  G.heading = 0; G.pitch = 0; G.roll = 0;
+  G.speed = 100; G.throttle = 0.55;
+  G.comfort = 100; G.distance = 0; G.landingMode = false;
+  G.particles = []; G.shake = 0; G.ringsPassed = 0;
+  G.terrain = G.dest.genTerrain();
+  G.rings = [];
+  for(let i=1;i<=5;i++) G.rings.push({z:i*4000+2000, y:720, passed:false});
+  G.clouds = [];
+  for(let i=0;i<55;i++){
+    G.clouds.push({
+      x:rand(-8000,8000), y:rand(400,1300), z:rand(-3000,16000),
+      r:rand(60,180), col:`rgba(255,255,255,${rand(0.2,0.5)})`
+    });
+  }
+}
+
+// -------- UPDATE FLIGHT --------
+function update(dt){
+  if(G.state !== State.FLIGHT && G.state !== State.LANDING) return;
+
+  const k = G.keys;
+  // Pitch
+  if(k['w']) G.pitch = clamp(G.pitch - 1.4*dt, -0.5, 1.1);
+  if(k['s']) G.pitch = clamp(G.pitch + 1.4*dt, -0.5, 1.1);
+  // Roll
+  if(k['a']) G.roll = clamp(G.roll + 2.2*dt, -1.3, 1.3);
+  if(k['d']) G.roll = clamp(G.roll - 2.2*dt, -1.3, 1.3);
+  // Throttle
+  if(k['shift']) G.throttle = clamp(G.throttle + 0.6*dt, 0, 1);
+  if(k['control']) G.throttle = clamp(G.throttle - 0.6*dt, 0, 1);
+
+  // Speed
+  const targetSpd = 40 + G.throttle * 280;
+  G.speed += (targetSpd - G.speed) * min(1, dt*0.8);
+
+  // Turn rate from roll
+  const turn = G.speed * 0.0008 * G.roll;
+  G.heading += turn * dt;
+  if(G.heading < 0) G.heading += PI*2;
+  if(G.heading >= PI*2) G.heading -= PI*2;
+
+  // Move forward
+  const s = sin(G.heading), c = cos(G.heading);
+  const sp = sin(G.pitch), cp = cos(G.pitch);
+  G.px += s * cp * G.speed * dt;
+  G.py = max(0, G.py + sp * G.speed * dt);
+  G.pz += c * cp * G.speed * dt;
+  if(G.py > 5000) G.py = 5000;
+
+  G.distance += G.speed * dt;
+
+  // Rings
+  for(let r of G.rings){
+    if(r.passed) continue;
+    const dz = abs(G.pz - r.z);
+    const dy = abs(G.py - r.y);
+    if(dz < 40 && dy < 60){
+      r.passed = true;
+      G.comfort = min(100, G.comfort + 18);
+      G.ringsPassed++;
+    }
+  }
+
+  // Landing check
+  if(G.pz > 16000 && !G.landingMode){
+    G.landingMode = true;
+  }
+  if(G.landingMode && G.py <= 3){
+    const dz = (G.dest.z || 20000) - G.pz;
+    const dx = G.px;
+    const onRunway = abs(dx) < 300 && abs(dz) < 30;
+    const aligned = abs(G.roll) < 0.17 && abs(G.pitch) < 0.15;
+    const slow = G.speed < 100;
+    if(onRunway && aligned && slow){
+      G.state = State.ARRIVAL;
+      showArrival();
+    } else {
+      G.state = State.CRASH;
+      showCrash(onRunway, aligned, slow);
+    }
+  }
+
+  G.comfort = max(0, G.comfort - 0.3*dt);
+
+  // Particles
+  if(G.particles.length < 150 && random() < 0.4 + G.throttle*0.6){
+    const ex = G.px - c*18, ey = G.py - sp*18, ez = G.pz - s*18;
+    G.particles.push({x:ex+rand(-3,3), y:ey+rand(-2,2), z:ez+rand(-3,3), vx:rand(-8,8), vy:rand(-8,8), vz:rand(-30,10)-G.speed, life:rand(0.3,0.8), max:0.8});
+  }
+  for(let i=G.particles.length-1;i>=0;i--){
+    const pt = G.particles[i];
+    pt.x += pt.vx*dt; pt.y += pt.vy*dt; pt.z += pt.vz*dt; pt.life -= dt;
+    if(pt.life<=0) G.particles.splice(i,1);
+  }
+
+  G.shake *= 0.92;
+  if(G.shake < 0.1) G.shake = 0;
+}
+
+// -------- RENDER --------
+function render(){
+  const W = G.W, H = G.H;
+  const f = G.focal;
+  const cx = W/2, cy = H/2;
+
+  // Camera basis
+  const heading = G.heading;
+  const pitch = G.pitch;
+
+  const cosH = cos(heading), sinH = sin(heading);
+  const cosP = cos(pitch), sinP = sin(pitch);
+
+  // Chase camera: behind and above
+  const chaseDist = 180;
+  const chaseH = 60;
+  const eyeX = G.px + sinH*chaseDist;
+  const eyeY = G.py + chaseH - sinP*40;
+  const eyeZ = G.pz + cosH*chaseDist;
+
+  const fwdX = sinH*cosP, fwdY = sinP, fwdZ = cosH*cosP;
+  const rightX = cosH, rightZ = -sinH;
+  const upX = -sinH*sinP, upY = cosP, upZ = -cosH*sinP;
+
+  const proj = (wx, wy, wz) => {
+    const dx = wx - eyeX, dy = wy - eyeY, dz = wz - eyeZ;
+    const dotF = dx*fwdX + dy*fwdY + dz*fwdZ;
+    if(dotF < 1) return null;
+    const sc = f / dotF;
+    const sx = cx + (rightX*dx + 0*dy - rightZ*dz)*sc;
+    const sy = cy - (upX*dx + upY*dy + upZ*dz)*sc;
+    return {x:sx, y:sy, s:sc};
+  };
+
+  // Sky
+  const d = G.dest;
+  const grad = ctx.createRadialGradient(cx, cy*0.6, 10, cx, cy, H);
+  grad.addColorStop(0, `rgb(${d.sky[0]+60},${d.sky[1]+40},${d.sky[2]+60})`);
+  grad.addColorStop(1, `rgb(${d.sky[0]},${d.sky[1]},${d.sky[2]})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0,0,W,H);
+
+  // Sun
+  const sg = ctx.createRadialGradient(cx+120, cy-80, 0, cx+120, cy-80, 260);
+  sg.addColorStop(0, `rgba(${d.sun[0]},${d.sun[1]},${d.sun[2]},0.95)`);
+  sg.addColorStop(0.15, `rgba(${d.sun[0]},${d.sun[1]},${d.sun[2]},0.4)`);
+  sg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sg;
+  ctx.beginPath(); ctx.arc(cx+120, cy-80, 260, 0, PI*2); ctx.fill();
+
+  // Ground
+  ctx.fillStyle = `rgb(${d.ground[0]},${d.ground[1]},${d.ground[2]})`;
+  const hzY = H/2 - pitch*H*0.4;
+  ctx.beginPath();
+  ctx.moveTo(0,H); ctx.lineTo(W,H); ctx.lineTo(W,hzY); ctx.lineTo(0,hzY);
+  ctx.fill();
+
+  // Grid lines on ground
+  ctx.strokeStyle = `rgba(${d.ground[0]+20},${d.ground[1]+20},${d.ground[2]+20},0.3)`;
+  ctx.lineWidth = 1;
+  const gStep = 500;
+  const startZ = floor((G.pz-5000)/gStep)*gStep;
+  for(let z=startZ; z<G.pz+12000; z+=gStep){
+    const p1 = proj(-9000, 0, z);
+    const p2 = proj(9000, 0, z);
+    if(p1 && p2){ ctx.beginPath(); ctx.moveTo(p1.x,p1.y); ctx.lineTo(p2.x,p2.y); ctx.stroke(); }
+  }
+  for(let x=-9000; x<=9000; x+=900){
+    const p1 = proj(x, 0, G.pz-5000);
+    const p2 = proj(x, 0, G.pz+10000);
+    if(p1 && p2){ ctx.beginPath(); ctx.moveTo(p1.x,p1.y); ctx.lineTo(p2.x,p2.y); ctx.stroke(); }
+  }
+
+  // Terrain height lines
+  const terrain = G.terrain;
+  const tStep = 25;
+  ctx.strokeStyle = `rgba(${d.ground[0]-10},${d.ground[1]-10},${d.ground[2]-10},0.4)`;
+  for(let i=0;i<terrain.length-1;i++){
+    const t1 = terrain[i], t2 = terrain[i+1];
+    const p1 = proj(-5000, t1.h, G.pz + t1.z);
+    const p2 = proj(5000, t2.h, G.pz + t2.z);
+    if(p1 && p2){ ctx.beginPath(); ctx.moveTo(p1.x,p1.y); ctx.lineTo(p2.x,p2.y); ctx.stroke(); }
+  }
+
+  // Landmarks
+  if(d.drawLandmarks) d.drawLandmarks(ctx, W, H, G.px, G.pz, f);
+
+  // Rings
+  for(let r of G.rings){
+    if(r.passed) continue;
+    const ctr = {x:0, y:r.y, z:r.z};
+    const pc = proj(ctr.x, ctr.y, ctr.z);
+    if(!pc) continue;
+    const rad = r.y * pc.s;
+    if(rad < 3 || rad > 300) continue;
+    const steps = 36;
+    const pts = [];
+    for(let i=0;i<=steps;i++){
+      const a = (i/steps)*PI*2;
+      const pp = proj(cos(a)*r.y, r.y+sin(a)*r.y, r.z);
+      if(pp) pts.push(pp);
+    }
+    if(pts.length < 3) continue;
+    ctx.strokeStyle = 'rgba(190,255,140,0.75)';
+    ctx.lineWidth = max(1, 2*pc.s);
+    ctx.shadowColor = '#4aff6e';
+    ctx.shadowBlur = 14;
+    ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+    for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  // Runway (landing mode)
+  if(G.landingMode){
+    const rz = (G.dest && G.dest.z) ? G.dest.z : 20000;
+    const corners = [
+      proj(-280, 0, rz-25), proj(280, 0, rz-25),
+      proj(280, 0, rz+25), proj(-280, 0, rz+25)
+    ];
+    const valid = corners.filter(p=>p!==null);
+    if(valid.length === 4){
+      ctx.fillStyle = 'rgba(25,25,25,0.95)';
+      ctx.beginPath();
+      ctx.moveTo(valid[0].x, valid[0].y);
+      for(let i=1;i<4;i++) ctx.lineTo(valid[i].x, valid[i].y);
+      ctx.closePath(); ctx.fill();
+
+      ctx.strokeStyle = '#ff3333';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10,18]);
+      const lp1 = proj(0, 0, rz-25);
+      const lp2 = proj(0, 0, rz+25);
+      if(lp1 && lp2){ ctx.beginPath(); ctx.moveTo(lp1.x,lp1.y); ctx.lineTo(lp2.x,lp2.y); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+  }
+
+  // Plane model
+  const tip = proj(G.px, G.py+2, G.pz+28);
+  const tail = proj(G.px, G.py, G.pz-20);
+  const lw = proj(G.px-24, G.py-1, G.pz);
+  const rw = proj(G.px+24, G.py-1, G.pz);
+  if(tip && tail){
+    ctx.strokeStyle = '#8899aa';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(tip.x, tip.y); ctx.lineTo(tail.x, tail.y); ctx.stroke();
+  }
+  if(lw && rw){
+    ctx.strokeStyle = '#667788';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(lw.x, lw.y); ctx.lineTo(rw.x, rw.y); ctx.stroke();
+  }
+
+  // Particles
+  for(let pt of G.particles){
+    const pp = proj(pt.x, pt.y, pt.z);
+    if(pp){
+      const alpha = clamp(pt.life/pt.max, 0, 1);
+      ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+      ctx.fillRect(pp.x-1, pp.y-1, 2, 2);
+    }
+  }
+
+  // Clouds
+  for(let cl of G.clouds){
+    const cp = proj(cl.x, cl.y, cl.z);
+    if(cp && cp.s < 0.002){
+      const r = cl.r * cp.s;
+      ctx.fillStyle = cl.col;
+      ctx.beginPath(); ctx.arc(cp.x, cp.y, max(1,r), 0, PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cp.x+r*0.3, cp.y-r*0.25, r*0.55, 0, PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cp.x-r*0.4, cp.y+r*0.2, r*0.5, 0, PI*2); ctx.fill();
+    }
+  }
+}
+
+// -------- UI --------
+function updateUI(){
+  if(G.state === State.LOBBY) return;
+  const hdg = ((G.heading*180/PI)%360+360)%360;
+  const spd = round(G.speed*1.94);
+  const alt = round(G.py);
+  const comfort = round(G.comfort);
+  const passed = G.rings.filter(r=>r.passed).length;
+  const total = G.rings.length;
+  const compass = ['N','NE','E','SE','S','SW','W','NW'][floor(((hdg%360)+360)%360/45)%8];
+  document.getElementById('ui').innerHTML = `
+    <div class="absolute top-4 left-1/2 -translate-x-1/2 panel rounded-lg px-6 py-2 text-center">
+      <div class="orbitron text-cyan-400 text-xs tracking-widest">${G.landingMode?'LANDING MODE':'EN ROUTE'}</div>
+      <div class="text-slate-300 text-sm font-bold mt-1">${(G.dest && G.dest.name) ? G.dest.name : '---'}</div>
+    </div>
+    <div class="absolute bottom-4 left-1/2 -translate-x-1/2 panel rounded-2xl px-6 py-4 flex items-end gap-6">
+      <div class="w-24 h-24 rounded-full border border-slate-500/50 overflow-hidden relative">
+        <div class="absolute top-0 left-0 w-full h-1/2 bg-blue-800/70" style="transform:rotate(${sin(G.pitch)*10}deg)"></div>
+        <div class="absolute bottom-0 left-0 w-full h-1/2 bg-amber-700/70" style="transform:rotate(${sin(G.pitch)*10}deg)"></div>
+        <div class="absolute top-1/2 left-0 w-full h-px bg-white"></div>
+        <div class="absolute top-1/2 left-1/2 w-px h-full bg-white"></div>
+      </div>
+      <div class="text-center"><div class="text-slate-400 text-[10px]">ALT</div><div class="orbitron text-emerald-400 text-lg">${alt} FT</div></div>
+      <div class="text-center"><div class="text-slate-400 text-[10px]">SPD</div><div class="orbitron text-blue-300 text-lg">${spd} KTS</div></div>
+      <div class="text-center"><div class="text-slate-400 text-[10px]">HDG</div><div class="orbitron text-slate-200 text-lg">${compass} ${String(floor(hdg)).padStart(3,'0')}</div></div>
+      <div class="w-32 text-center">
+        <div class="text-slate-400 text-[10px]">PAX</div>
+        <div class="h-2 bg-slate-800 rounded-full mt-1 overflow-hidden">
+          <div class="h-full transition-all duration-300 ${comfort>60?'bg-emerald-400':comfort>30?'bg-yellow-400':'bg-red-500'}" style="width:${comfort}%"></div>
+        </div>
+        <div class="text-slate-300 text-xs mt-1">${comfort}%</div>
+      </div>
+      <div class="text-center"><div class="text-slate-400 text-[10px]">RINGS</div><div class="orbitron text-yellow-300 text-lg">${passed}/${total}</div></div>
+    </div>
+  `;
+}
+
+// -------- CRASH / ARRIVAL --------
+function showCrash(on, al, sl){
+  G.state = State.CRASH;
+  document.getElementById('ui').innerHTML = `
+    <div class="flex items-center justify-center h-full">
+      <div class="panel border-red-500/50 rounded-2xl p-8 text-center" style="background:rgba(40,5,5,0.85)">
+        <h2 class="orbitron text-4xl text-red-500 mb-4">STRUCTURAL FAILURE</h2>
+        <div class="text-left text-red-300/80 text-sm space-y-1 font-mono">
+          <div>> CABIN ALT: ${round(G.py)} FT</div>
+          <div>> IMPACT VEL: ${round(G.speed*1.9)} KTS</div>
+          <div>> RUNWAY CONTACT: ${on?'YES':'NO'}</div>
+          <div>> ALIGNMENT: ${al?'OK':'FAILED'}</div>
+          <div>> SPEED: ${sl?'NOMINAL':'EXCESSIVE'}</div>
+          <div>> FATALITY RISK: HIGH</div>
+        </div>
+        <button id="restart" class="new-pass-btn mt-6">RETURN TO TERMINAL</button>
+      </div>
+    </div>`;
+  document.getElementById('restart').onclick = () => { document.getElementById('ui').innerHTML = ''; G.state = State.LOBBY; initLobby(); };
+}
+
+function showArrival(){
+  G.state = State.ARRIVAL;
+  document.getElementById('ui').innerHTML = `
+    <div class="flex items-center justify-center h-full">
+      <div class="panel border-cyan-400/40 rounded-2xl p-8 text-center" style="background:rgba(2,10,20,0.85)">
+        <h2 class="orbitron text-3xl text-cyan-300 mb-4">ARRIVAL CONFIRMED</h2>
+        <div class="text-slate-300 mb-6">Welcome to ${(G.dest&&G.dest.name)?G.dest.name:'Destination'}. Smooth landing, Captain.</div>
+        <div class="text-left text-sm space-y-1 mb-6">
+          <div class="flex justify-between"><span class="text-slate-400">Distance</span><span class="text-white">${round(G.distance/1000)} NM</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">Comfort</span><span class="text-emerald-400">${round(G.comfort)}%</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">Rings</span><span class="text-yellow-300">${G.rings.filter(r=>r.passed).length}/${G.rings.length}</span></div>
+        </div>
+        <button id="ok" class="new-pass-btn">ACCEPT NEW PASSENGER</button>
+      </div>
+    </div>`;
+  document.getElementById('ok').onclick = () => { document.getElementById('ui').innerHTML = ''; G.state = State.LOBBY; initLobby(); };
+}
+
+// -------- LOBBY --------
+function initLobby(){
+  const keys = Object.keys(DESTS);
+  const key = keys[floor(random()*keys.length)];
+  setupDest(key);
+
+  const paxId = 'PX'+floor(1000+random()*9000);
+  const msgs = [
+    'Take me to '+key+'!',
+    'Fly me to '+key+', please.',
+    'I need a flight to '+key+'.',
+    'Destination: '+key+'!',
+    'Please get me to '+key+' quickly.'
+  ];
+  const msg = msgs[floor(random()*msgs.length)];
+
+  document.getElementById('ui').innerHTML = `
+    <div class="flex items-center justify-center h-full">
+      <div class="panel rounded-2xl p-8 max-w-lg mx-4" style="background:rgba(2,6,14,0.8)">
+        <h1 class="orbitron text-3xl text-cyan-300 mb-2 tracking-widest">GLOBAL AERO-TAXI</h1>
+        <p class="text-slate-500 text-xs tracking-widest mb-6">DESTINATION WORLD</p>
+        <div class="text-left bg-slate-900/50 rounded p-4 mb-6 border border-slate-700/30">
+          <div class="text-slate-400 text-sm mb-2">PASSENGER #<span class="orbitron text-cyan-400">${paxId}</span></div>
+          <div class="text-slate-200 text-lg" id="npcMsg"></div>
+        </div>
+        <div class="space-y-2 hidden" id="lobbyParams">
+          <div class="flex justify-between text-sm bg-slate-900/40 rounded px-3 py-1">
+            <span class="text-slate-300">Route</span>
+            <span class="orbitron text-cyan-300 font-bold">${G.dest.code}</span>
+          </div>
+          <div class="flex justify-between text-sm bg-slate-900/40 rounded px-3 py-1">
+            <span class="text-slate-300">Range</span>
+            <span class="orbitron text-emerald-400">200 NM</span>
+          </div>
+        </div>
+        <button id="departBtn" class="hidden mt-4 w-full py-3 bg-cyan-700 border border-cyan-400 rounded text-white font-bold hover:bg-cyan-600" style="pointer-events:auto">DEPART</button>
+      </div>
+    </div>`;
+
+  const el = document.getElementById('npcMsg');
+  let i = 0;
+  const tw = setInterval(() => {
+    el.textContent = msg.substring(0, i+1);
+    i++;
+    if(i >= msg.length){
+      clearInterval(tw);
+      document.getElementById('lobbyParams').classList.remove('hidden');
+      document.getElementById('departBtn').classList.remove('hidden');
+    }
+  }, 35);
+
+  document.getElementById('departBtn').onclick = () => {
+    document.getElementById('ui').innerHTML = '';
+    G.state = State.FLIGHT;
+    updateUI();
+  };
+}
+
+// -------- HUD GENERATION --------
+function genHUD(){
+  const altEl = document.createElement('div');
+  altEl.id = 'altimeter';
+  let altH = '';
+  for(let i=300;i>=0;i-=10){
+    const cls = i%50===0?'text-white font-bold':'text-slate-500';
+    altH += `<div class="flex items-center h-6 text-xs ${cls}">${String(i).padStart(3,'0')}</div>`;
+  }
+  altEl.innerHTML = altH;
+  document.getElementById('ui').appendChild(altEl);
+
+  const spdEl = document.createElement('div');
+  spdEl.id = 'airspeed';
+  spdEl.innerHTML = altH.replace('300','350').replace('280','300');
+  document.getElementById('ui').appendChild(spdEl);
+
+  const hdgEl = document.createElement('div');
+  hdgEl.id = 'headingTape';
+  let hdgH = '';
+  for(let i=-90;i<=450;i+=3){
+    const txt = i%30===0 ? ((i%360+360)%360) + '' : '';
+    const cls = txt ? 'text-white font-bold' : 'text-slate-500';
+    hdgH += `<div class="flex-shrink-0 w-8 text-center text-[10px] ${cls}">${txt}</div>`;
+  }
+  hdgEl.innerHTML = hdgH;
+  document.getElementById('ui').appendChild(hdgEl);
+}
+
+// -------- LOOP --------
+function loop(now){
+  const dt = min((now - G.lastT)/1000, 0.1);
+  G.lastT = now;
+  if(G.state === State.FLIGHT || G.state === State.LANDING){
+    update(dt);
+    updateUI();
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+// -------- BOOT --------
+genHUD();
+initLobby();
+G.lastT = performance.now();
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
